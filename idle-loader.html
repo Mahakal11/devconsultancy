@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HUD idle loader — canvas</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      /* Preview surface (canvas itself stays transparent via clearRect). */
+      background: #070707;
+      display: grid;
+      place-items: center;
+      font-family: ui-monospace, monospace;
+      color: #3a5a70;
+      font-size: 11px;
+    }
+    .wrap {
+      padding: 32px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    canvas {
+      display: block;
+      width: 148px;
+      height: 58px;
+      vertical-align: middle;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <canvas id="idle" aria-hidden="true" width="148" height="58"></canvas>
+  </div>
+  <script>
+(function () {
+  "use strict";
+
+  /** @type {HTMLCanvasElement} */
+  const canvas = document.getElementById("idle");
+  const ctx = canvas.getContext("2d", { alpha: true });
+
+  /** Wider canvas: HUD lives in top strip; tagline stacks below without clutter */
+  const W = 148;
+  const H = 58;
+  /** 40×40 reticle centred horizontally */
+  const cx = W / 2;
+  const cy = 20;
+
+  /** @see https://developer.mozilla.org/docs/Web/CSS/easing-functions#ease-in-out */
+  function easeInOut(t) {
+    return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  }
+
+  const COL = Object.freeze({
+    outer: "rgba(0,168,255,0.25)",
+    mid: "rgba(0,168,255,0.5)",
+    cross: "rgba(0,168,255,0.08)",
+    core: "#00A8FF",
+    comet: "#D4F5FF",
+  });
+
+  /** Outer diameter 38px ⇒ stroke centred at r≈18.5 for 1px line. */
+  const R_OUTER = 18.5;
+  /** Middle diameter 26px. */
+  const R_MID = 13;
+
+  /** Middle arc: gap at top (−π/2), 270° drawn clockwise — see sketch in comment above. */
+  const MID_ARC_START = -Math.PI / 2;
+  const MID_ARC_END = MID_ARC_START + (3 * Math.PI) / 2;
+
+  /** Periods (seconds). */
+  const T_OUTER_S = 4;
+  const T_MID_S = 2.5;
+  const T_GLITCH_S = 3;
+  /** +15° per glitch tick — instant offset on continuous middle rotation */
+  const GLITCH_JUMP_RAD = (15 * Math.PI) / 180;
+  const T_PULSE_S = 1.8;
+  /** Tagline breathe (fade + subtle pop); offset period from inner core */
+  const T_TAG_S = 3.05;
+
+  function resize() {
+    const raw =
+      typeof window.devicePixelRatio === "number"
+        ? window.devicePixelRatio
+        : 1;
+    const dpr = Math.max(1, Math.min(raw, 2));
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  resize();
+  window.addEventListener("resize", resize);
+
+  let startNs = undefined;
+
+  /** @param {DOMHighResTimeStamp} ts */
+  function frame(ts) {
+    if (startNs === undefined) startNs = ts;
+    const elapsedS = (ts - startNs) / 1000;
+
+    ctx.clearRect(0, 0, W, H);
+
+    /** --- Crosshair (static, behind rings) --- */
+    ctx.strokeStyle = COL.cross;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx - 19.5, cy + 0.5);
+    ctx.lineTo(cx + 19.5, cy + 0.5);
+    ctx.moveTo(cx + 0.5, cy - 19.5);
+    ctx.lineTo(cx + 0.5, cy + 19.5);
+    ctx.stroke();
+
+    /** Clockwise rotation (positive rad in canvas coords). */
+    const thetaOuter =
+      (((elapsedS / T_OUTER_S) % 1) + 1) % 1 * (2 * Math.PI);
+
+    /** Middle: smooth CCW (negative ω) plus discrete +15° at each completed 3s window. */
+    const glitchSteps = Math.floor(elapsedS / T_GLITCH_S);
+    const thetaMidLinear = (-elapsedS / T_MID_S) * (2 * Math.PI);
+    const thetaMid = thetaMidLinear + glitchSteps * GLITCH_JUMP_RAD;
+
+    /** --- Outer ring + comet (rotate together) --- */
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(thetaOuter);
+    ctx.beginPath();
+    ctx.arc(0, 0, R_OUTER, 0, 2 * Math.PI);
+    ctx.strokeStyle = COL.outer;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    /** Comet bead: anchored on ring circumference (east in local coords) — rotates with ring. */
+    /** Diameter ~3px (spec comet head) */
+    const cometR = 1.5;
+    const cxComet = R_OUTER;
+    const cyComet = 0;
+    const cometGlow = ctx.createRadialGradient(cxComet, cyComet, 0, cxComet, cyComet, cometR * 2);
+    cometGlow.addColorStop(0, "#FFFFFF");
+    cometGlow.addColorStop(0.45, COL.comet);
+    cometGlow.addColorStop(1, "rgba(212,245,255,0)");
+    ctx.fillStyle = cometGlow;
+    ctx.beginPath();
+    ctx.arc(cxComet, cyComet, cometR + 1, 0, 2 * Math.PI);
+    ctx.fill();
+
+    ctx.fillStyle = COL.comet;
+    ctx.beginPath();
+    ctx.arc(cxComet, cyComet, cometR, 0, 2 * Math.PI);
+    ctx.fill();
+    ctx.restore();
+
+    /** --- Middle broken ring (rotate opposite sense) --- */
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(thetaMid);
+    ctx.beginPath();
+    ctx.arc(0, 0, R_MID, MID_ARC_START, MID_ARC_END, false);
+    ctx.strokeStyle = COL.mid;
+    ctx.lineWidth = 1;
+    ctx.lineCap = "round";
+    ctx.stroke();
+    ctx.restore();
+
+    /** --- Inner core pulse: scale & opacity (1→peak→1, ease-in-out, 1.8s cycle) --- */
+    const ph = (((elapsedS / T_PULSE_S) % 1) + 1) % 1;
+    const pulse =
+      ph < 0.5 ? easeInOut(ph * 2) : 1 - easeInOut((ph - 0.5) * 2);
+    const scalePulse = 1 + 0.4 * pulse;
+    const opacityPulse = 1 - 0.5 * pulse;
+
+    ctx.save();
+    ctx.globalAlpha = opacityPulse;
+    ctx.translate(cx, cy);
+    ctx.scale(scalePulse, scalePulse);
+    ctx.shadowColor = COL.core;
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = COL.core;
+    ctx.beginPath();
+    ctx.arc(0, 0, 3, 0, 2 * Math.PI);
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.restore();
+
+    /** --- DEV CONSULTANCY: soft fade + HUD “pop” on same clock --- */
+    const labelY = cy + 26.5;
+    const tagPh = (((elapsedS / T_TAG_S) % 1) + 1) % 1;
+    const tagTri = tagPh < 0.5 ? tagPh * 2 : 2 - tagPh * 2;
+    const tagBreathe = easeInOut(tagTri);
+    const tagPop = 1 + 0.05 * Math.pow(tagBreathe, 0.38);
+    const tagAlpha = 0.11 + 0.72 * tagBreathe;
+    const tagScale = (0.935 + 0.1 * tagBreathe) * tagPop;
+
+    ctx.save();
+    ctx.strokeStyle = "rgba(0,168,255,0.065)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    const divY = Math.round(labelY - 7.5) + 0.5;
+    ctx.moveTo(cx - 62 + 0.5, divY);
+    ctx.lineTo(cx + 62 + 0.5, divY);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.font =
+      '600 8.5px ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace';
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.letterSpacing = "1.6px";
+    ctx.translate(cx, labelY);
+    ctx.scale(tagScale, tagScale);
+    ctx.globalAlpha = Math.min(1, tagAlpha);
+    ctx.fillStyle = "#00A8FF";
+    ctx.shadowColor = "rgba(0,168,255,0.4)";
+    ctx.shadowBlur = 5;
+    ctx.fillText("DEV CONSULTANCY", 0, 0);
+    ctx.shadowBlur = 0;
+    ctx.restore();
+
+    requestAnimationFrame(frame);
+  }
+
+  requestAnimationFrame(frame);
+})();
+  </script>
+</body>
+</html>
