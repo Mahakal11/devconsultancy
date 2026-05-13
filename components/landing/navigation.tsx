@@ -57,7 +57,7 @@ export function Navigation() {
           {/* CTA */}
           <div className="hidden md:flex items-center">
             <a
-              href="#"
+              href="#developers"
               className="font-mono text-[11px] tracking-widest bg-[#2196f3] text-[#050505] px-5 h-9 flex items-center hover:bg-[#42a5f5] transition-colors font-semibold"
             >
               GET PROPOSAL →
